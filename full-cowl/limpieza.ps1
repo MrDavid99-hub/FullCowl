@@ -614,7 +614,28 @@ function Borrar-CarpetaConReintentos([string]$carpeta) {
     return $lzMotivo
 }
 
-function Borrar-ElementoLimpieza($el) {
+function Quitar-DeVmware([string]$vmrun, [string]$vmx, [string]$nombre, $progreso) {
+    # «vmrun deleteVM» sin quedarse colgado: a veces VMware borra la máquina pero vmrun no vuelve hasta el límite
+    # (5 min) y la tanda parecía parada en «Borrando… 2 de 6». Ahora se mira cada segundo si el .vmx ya no está y,
+    # si es así, se sigue. Devuelve '' o el motivo para no seguir (VMware no contestó y la máquina sigue ahí).
+    if (-not $vmrun) { return '' }
+    $lzQvVmx = $vmx; $lzQvNom = $nombre; $lzQvProg = $progreso
+    $lzQvReloj = [Diagnostics.Stopwatch]::StartNew()
+    $lzQvMientras = {
+        if ($lzQvProg -and $lzQvReloj.Elapsed.TotalSeconds -ge 10) {
+            $lzQvProg.Fase = "Borrando $lzQvNom… (esperando a VMware, $([int]$lzQvReloj.Elapsed.TotalSeconds) s)"
+        }
+    }.GetNewClosure()
+    $lzQvListo = { -not (Test-Path -LiteralPath $lzQvVmx) }.GetNewClosure()
+    $lzBv = Vmrun-ConLimite $vmrun @('-T', 'ws', 'deleteVM', $vmx) -Mientras $lzQvMientras -Listo $lzQvListo
+    if ($progreso) { $progreso.Fase = "Borrando $nombre…" }
+    # Sin respuesta y la máquina SIGUE ahí: no se borra la carpeta a mano por debajo de VMware; se deja y se dice.
+    # Sin respuesta pero el .vmx ya no está: VMware sí la quitó; se sigue con lo que quede de la carpeta.
+    if ($lzBv.Agotado -and (Test-Path -LiteralPath $vmx)) { return (Texto-VmrunAgotado $lzBv -Larga) }
+    return ''
+}
+
+function Borrar-ElementoLimpieza($el, $progreso = $null) {
     # Borra un elemento del análisis volviendo a comprobarlo todo AHORA. Devuelve @{ Ok; Motivo; Liberado [double] }
     $lzRes = @{ Ok = $false; Motivo = ''; Liberado = [double]0 }
     $lzVmrun = Buscar-Vmrun -Silencioso
@@ -638,11 +659,8 @@ function Borrar-ElementoLimpieza($el) {
                 $lzDep = Dependientes-De $lzCarp $lzVmx $false @(Mapa-Dependencias)
                 if ($lzDep.Nombres.Count) { $lzRes.Motivo = "Dependen de ella: $($lzDep.Nombres -join ', ')"; break }
                 $lzAntes = [double](Medir-Carpeta $lzCarp).Bytes
-                if ($lzVmrun) {
-                    $lzBv = Vmrun-ConLimite $lzVmrun @('-T', 'ws', 'deleteVM', $lzVmx)
-                    # sin respuesta: no se borra la carpeta a mano por debajo de VMware; se deja y se dice
-                    if ($lzBv.Agotado) { $lzRes.Motivo = (Texto-VmrunAgotado $lzBv -Larga); break }
-                }
+                $lzQv = Quitar-DeVmware $lzVmrun $lzVmx ([string]$el.Nombre) $progreso
+                if ($lzQv) { $lzRes.Motivo = $lzQv; break }
                 $lzMot = Borrar-CarpetaConReintentos $lzCarp
                 if ($lzMot) { $lzRes.Motivo = $lzMot; break }
                 $lzRes.Ok = $true; $lzRes.Liberado = $lzAntes
@@ -658,11 +676,8 @@ function Borrar-ElementoLimpieza($el) {
                 if ($lzDep.Nombres.Count) { $lzRes.Motivo = "Dependen de ella: $($lzDep.Nombres -join ', ')"; break }
                 if ($lzDep.Dudosas.Count) { $lzRes.Motivo = "No se pudo comprobar si dependen de ella: $($lzDep.Dudosas -join ', ')"; break }
                 $lzAntes = [double](Medir-Carpeta $lzCarp).Bytes
-                if ($lzVmrun) {
-                    $lzBv = Vmrun-ConLimite $lzVmrun @('-T', 'ws', 'deleteVM', $lzVmx)
-                    # sin respuesta: no se borra la carpeta a mano por debajo de VMware; se deja y se dice
-                    if ($lzBv.Agotado) { $lzRes.Motivo = (Texto-VmrunAgotado $lzBv -Larga); break }
-                }
+                $lzQv = Quitar-DeVmware $lzVmrun $lzVmx ([string]$el.Nombre) $progreso
+                if ($lzQv) { $lzRes.Motivo = $lzQv; break }
                 $lzMot = Borrar-CarpetaConReintentos $lzCarp
                 if ($lzMot) { $lzRes.Motivo = $lzMot; break }
                 $lzRes.Ok = $true; $lzRes.Liberado = $lzAntes
@@ -788,7 +803,7 @@ function Borrar-ElementosLimpieza($elementos, $progreso) {
     $progreso.Total = $lzLista.Count; $progreso.Hecho = 0
     foreach ($lzEl in $lzLista) {
         $progreso.Fase = "Borrando $([string]$lzEl.Nombre)…"
-        $lzR = Borrar-ElementoLimpieza $lzEl
+        $lzR = Borrar-ElementoLimpieza $lzEl $progreso
         [void]$progreso.Resultados.Add(@{ Id = [string]$lzEl.Id; Nombre = [string]$lzEl.Nombre; Tipo = [string]$lzEl.Tipo; Ok = [bool]$lzR.Ok; Motivo = [string]$lzR.Motivo; Liberado = [double]$lzR.Liberado })
         $progreso.Hecho = [int]$progreso.Hecho + 1
     }

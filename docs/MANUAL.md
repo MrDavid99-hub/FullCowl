@@ -1,7 +1,7 @@
 # Manual técnico y de usuario
 
 
-> Versión del manual: **2.0.2** · Corresponde a la versión del programa que indica el archivo `VERSION`.
+> Versión del manual: **2.0.4** · Corresponde a la versión del programa que indica el archivo `VERSION`.
 > Los cambios de cada versión están en [`CHANGELOG.md`](../CHANGELOG.md).
 
 ## Índice
@@ -1009,6 +1009,8 @@ Revisión completa del código el 29/10/2026 (versión 1.3.1). Resumen de cómo 
 | La actualización dice «no coincide con su suma SHA-256» | La descarga llegó dañada: no se ha cambiado nada. Repite más tarde. |
 | `Actualizar.bat` dice que no puede copiar archivos / que hay algo en uso | Cierra Full Cowl solo y dice el archivo exacto (las versiones anteriores a esta mejora no lo hacen). Si sigue, cierra las consolas abiertas (Administrador de tareas → «Windows PowerShell»), espera un minuto (OneDrive o el antivirus pueden estar mirando la carpeta) y repite. Si la carpeta de Full Cowl está dentro de OneDrive, mejor moverla. El motivo exacto está en `full-cowl/estado/actualizar.log`. |
 | No encuentra ninguna ISO aunque estén en la carpeta | Hasta el 24/11/2026 solo se miraba la carpeta elegida, no sus subcarpetas: actualizar. Ahora se buscan hasta 3 niveles por debajo (no más: si están más hondas, elige una carpeta más cercana). Tienen que terminar en `.iso`. |
+| *Espacio y limpieza* se queda en «Borrando… 2 de 6» mucho rato | VMware tardaba en contestar al quitar cada máquina y se esperaban hasta 5 minutos por máquina. Desde el 29/11/2026 sigue en cuanto la máquina ya no está, y la barra dice «esperando a VMware, N s». Si sigue mucho rato, cierra VMware Workstation y repite. |
+| Crear una base de Windows se queda en «Waiting for WinRM» con Windows ya en el escritorio | Arreglado el 30/11/2026. Si te pasa con una versión anterior, sin cancelar: abre la máquina en VMware, PowerShell de administrador dentro de ella, `winrm set winrm/config/service '@{AllowUnencrypted="true"}'` y `Restart-Service winrm`; la base sigue sola. |
 | La ventana no se abre | Mirar `full-cowl/estado/interfaz.log`; el aviso indica el archivo y la línea. Si dice que hay errores en los archivos, `Actualizar.bat` los vuelve a traer. |
 | Windows sale en español aunque pedí inglés | La ISO solo trae español (el idioma de los menús viene de la ISO). El teclado, los formatos y la hora sí son los pedidos. Para Windows en inglés, usa una ISO en inglés y rehaz la base. |
 | *Conectar* dice «SSH no responde» en Kali | El servidor SSH estaba desactivado (Kali lo trae así y alguna actualización lo vuelve a apagar). Dentro de la máquina: `sudo systemctl enable --now ssh`. Las copias nuevas lo activan solas. |

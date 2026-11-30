@@ -2,6 +2,12 @@
 
 Versiones publicadas de Full Cowl. Cada una se puede descargar en la página de *Releases*.
 
+## 2.0.4 · 30/11/2026
+
+- **Arreglo:** crear una base de Windows podía quedarse para siempre en «Waiting for WinRM» aunque Windows ya estuviera instalado. Un ajuste de WinRM a veces no se aplicaba en la primera sesión; ahora se repite al final.
+- **Arreglo:** en *Espacio y limpieza*, «Borrar lo marcado» podía quedarse parado varios minutos en cada máquina esperando a VMware, y después la daba por no borrada. Ahora sigue en cuanto la máquina ya no está y dice cuánto lleva esperando.
+- Se retira la 2.0.3 (un cambio en la forma de abrir Full Cowl que no funcionó): esta versión arranca como la 2.0.2.
+
 ## 2.0.2 · 24/11/2026
 
 - **Arreglo:** las ISO guardadas en subcarpetas (por ejemplo `ISOs\Windows`, `ISOs\Linux`) no se encontraban. Ahora se buscan también dentro de las subcarpetas, hasta 3 niveles, en todas las pantallas.

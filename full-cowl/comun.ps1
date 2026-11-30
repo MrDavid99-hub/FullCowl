@@ -954,13 +954,15 @@ function Matar-ProcesoPropio([int]$idProceso) {
         try { $procVictima = [System.Diagnostics.Process]::GetProcessById($idVictima); $procVictima.Kill(); $procVictima.Dispose() } catch {}
     }
 }
-function Vmrun-ConLimite([string]$vmrun, $argumentos, [int]$segundos = 0, [scriptblock]$Mientras = $null) {
+function Vmrun-ConLimite([string]$vmrun, $argumentos, [int]$segundos = 0, [scriptblock]$Mientras = $null, [scriptblock]$Listo = $null) {
     # Ejecuta vmrun (o cualquier programa de consola) sin ventana y con límite de tiempo.
     # Devuelve: Codigo (-1 si no terminó o no arrancó), Salida, Error, Lineas (la salida por líneas), Agotado,
-    # Operacion, Limite y Segundos. $Mientras se llama cada poco durante la espera (la ventana lo usa para seguir pintándose).
+    # Operacion, Limite, Segundos y Listo. $Mientras se llama cada poco durante la espera (la ventana lo usa para seguir pintándose).
+    # $Listo (opcional) se mira cada segundo: si devuelve $true, lo pedido YA está hecho aunque vmrun no haya contestado
+    # (p. ej. deleteVM con el .vmx ya borrado): se deja de esperar, se cierra ese vmrun y el resultado lleva Listo = $true.
     $operacion = Operacion-Vmrun $argumentos
     if ($segundos -le 0) { $segundos = Limite-Vmrun $operacion }
-    $res = [pscustomobject]@{ Codigo = -1; Salida = ''; Error = ''; Lineas = @(); Agotado = $false; Operacion = $operacion; Limite = $segundos; Segundos = [double]0 }
+    $res = [pscustomobject]@{ Codigo = -1; Salida = ''; Error = ''; Lineas = @(); Agotado = $false; Operacion = $operacion; Limite = $segundos; Segundos = [double]0; Listo = $false }
     if (-not $vmrun) { $res.Error = 'No encuentro VMware Workstation (vmrun).'; return $res }
     $proc = $null
     $cronometro = [System.Diagnostics.Stopwatch]::StartNew()
@@ -974,11 +976,22 @@ function Vmrun-ConLimite([string]$vmrun, $argumentos, [int]$segundos = 0, [scrip
         $tareaSal = $proc.StandardOutput.ReadToEndAsync()
         $tareaErr = $proc.StandardError.ReadToEndAsync()
         $limiteMs = [double]$segundos * 1000
+        $proxListo = [double]2000
         while (-not $proc.WaitForExit(50)) {
             if ($cronometro.Elapsed.TotalMilliseconds -ge $limiteMs) { $res.Agotado = $true; break }
             if ($Mientras) { try { & $Mientras } catch {} }
+            if ($Listo -and $cronometro.Elapsed.TotalMilliseconds -ge $proxListo) {
+                $proxListo = $cronometro.Elapsed.TotalMilliseconds + 1000
+                $yaHecho = $false; try { $yaHecho = [bool](& $Listo) } catch {}
+                if ($yaHecho) { $res.Listo = $true; break }
+            }
         }
-        if ($res.Agotado) {
+        if ($res.Listo) {
+            # Hecho, pero este vmrun sigue sin volver: se cierra (Matar-ProcesoPropio nunca toca VMware)
+            Matar-ProcesoPropio $proc.Id
+            try { [void]$proc.WaitForExit(5000) } catch {}
+            $res.Codigo = 0
+        } elseif ($res.Agotado) {
             Matar-ProcesoPropio $proc.Id
             try { [void]$proc.WaitForExit(5000) } catch {}
         } else {
@@ -995,7 +1008,8 @@ function Vmrun-ConLimite([string]$vmrun, $argumentos, [int]$segundos = 0, [scrip
     $cronometro.Stop()
     $res.Segundos = [Math]::Round($cronometro.Elapsed.TotalSeconds, 1)
     # Al registro, solo lo raro: sin respuesta, no arrancó, o tardó más de 5 s. Nunca los argumentos.
-    if ($res.Agotado) { Apuntar-Vmrun $operacion "SIN RESPUESTA en $segundos s (se cerró el vmrun lanzado)" $res.Segundos }
+    if ($res.Listo) { Apuntar-Vmrun $operacion 'ya estaba hecho pero vmrun no volvía: se cerró el vmrun lanzado' $res.Segundos }
+    elseif ($res.Agotado) { Apuntar-Vmrun $operacion "SIN RESPUESTA en $segundos s (se cerró el vmrun lanzado)" $res.Segundos }
     elseif ($res.Codigo -eq -1) { Apuntar-Vmrun $operacion 'no se pudo ejecutar' $res.Segundos }
     elseif ($res.Segundos -ge 5) { Apuntar-Vmrun $operacion "código $($res.Codigo)" $res.Segundos }
     return $res

@@ -172,10 +172,21 @@
           <Order>7</Order>
           <CommandLine>powershell -NoProfile -Command "Start-Sleep 20; Get-NetConnectionProfile | Set-NetConnectionProfile -NetworkCategory Private; Enable-PSRemoting -SkipNetworkProfileCheck -Force; Restart-Service WinRM"</CommandLine>
         </SynchronousCommand>
+        <!-- Se vuelven a aplicar los dos ajustes que necesita Packer, ya con WinRM seguro en marcha: el paso 3 va justo
+             detras de quickconfig y a veces falla en silencio (30/11/2026: Windows 10 quedo con Basic=true pero
+             AllowUnencrypted=false y Packer recibia 401 sin fin) -->
+        <SynchronousCommand wcm:action="add">
+          <Order>8</Order>
+          <CommandLine>cmd /c winrm set winrm/config/service @{AllowUnencrypted="true"}</CommandLine>
+        </SynchronousCommand>
+        <SynchronousCommand wcm:action="add">
+          <Order>9</Order>
+          <CommandLine>cmd /c winrm set winrm/config/service/auth @{Basic="true"}</CommandLine>
+        </SynchronousCommand>
         <!-- Reinicio final de WinRM sin PowerShell: sin el, Windows 10 tenia ya los ajustes pero seguia
              rechazando a Packer (error 401) hasta reiniciar el servicio a mano -->
         <SynchronousCommand wcm:action="add">
-          <Order>8</Order>
+          <Order>10</Order>
           <CommandLine>cmd /c "ping -n 11 127.0.0.1 &gt;nul &amp; net stop winrm /y &amp; net start winrm"</CommandLine>
         </SynchronousCommand>
       </FirstLogonCommands>
