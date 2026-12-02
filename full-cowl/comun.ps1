@@ -13,6 +13,26 @@ if (-not $EsVentana -and -not (Config-Completa)) {
     exit 1
 }
 try { $Host.UI.RawUI.WindowTitle = 'Full Cowl' } catch {}
+# Consola sin «modo Seleccionar» (QuickEdit): con él, un clic sin querer dentro de la consola la pone en «Seleccionar
+# Full Cowl» y CONGELA el script que escribe en ella (01/12/2026: crear una base se quedó en 5 % y sin salida aunque
+# Packer seguía). Solo en las consolas; la ventana (EsVentana) no tiene consola a la vista.
+if (-not $EsVentana) {
+    try {
+        if (-not ('FullCowl.ConsolaModo' -as [type])) {
+            Add-Type -Namespace FullCowl -Name ConsolaModo -MemberDefinition @'
+[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int n);
+[DllImport("kernel32.dll")] public static extern bool GetConsoleMode(IntPtr h, out uint m);
+[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr h, uint m);
+'@
+        }
+        $hEntrada = [FullCowl.ConsolaModo]::GetStdHandle(-10)
+        $modoConsola = [uint32]0
+        if ([FullCowl.ConsolaModo]::GetConsoleMode($hEntrada, [ref]$modoConsola)) {
+            # 0x40 = QuickEdit (fuera); 0x80 = ENABLE_EXTENDED_FLAGS (necesario para que el cambio cuente)
+            [void][FullCowl.ConsolaModo]::SetConsoleMode($hEntrada, [uint32](($modoConsola -bor 0x80) -band (-bnot 0x40)))
+        }
+    } catch {}
+}
 . (Join-Path $PSScriptRoot 'instalacion\packer.ps1')   # Obtener-Packer / Instalar-Packer (ficha 33)
 Add-Type -AssemblyName System.Security   # DPAPI para los pedidos temporales (Guardar-Pedido / Leer-Pedido)
 

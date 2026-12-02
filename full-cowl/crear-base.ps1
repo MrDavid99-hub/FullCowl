@@ -110,6 +110,7 @@ function Cancelar-Creacion {
     Write-Host ""
     Write-Host "Cancelando la creación de la base..." -ForegroundColor Yellow
     if ($script:vigia) { try { $script:vigia.Stop(); $script:vigia.Dispose() } catch {} }
+    Parar-Guardian
     Get-CimInstance Win32_Process -Filter "ParentProcessId=$PID" -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -ne 'conhost.exe' } |
         ForEach-Object { & taskkill.exe /PID $_.ProcessId /T /F 2>$null | Out-Null }
@@ -160,6 +161,78 @@ $script:faltaArranque = $false   # se pidió, pero no está la mini-ISO
 function Registrar-Arranque([string]$texto) {
     # Apunta en estado\<Clave>-arranque.log cómo se arrancó la instalación (para diagnosticar)
     try { Add-Content -LiteralPath (Join-Path $dirEstado "$($s.Clave)-arranque.log") -Value ("{0}  {1}" -f (Get-Date).ToString('dd/MM/yyyy HH:mm:ss'), $texto) -Encoding UTF8 } catch { }
+}
+
+# --- Guardián de la conexión (02/12/2026). Antes, si la máquina dejaba de contestar en mitad de la preparación (p. ej.
+# cambiaba de IP), Packer esperaba y reintentaba ~30 min para nada. Ahora, DESPUÉS de que Packer haya entrado una vez,
+# un hilo comprueba cada 20 s que la máquina contesta en su IP; si lleva 5 min sin hacerlo (15 tras un reinicio de
+# Windows), mira qué ha pasado (apagada / otra IP / sin red), para Packer y apaga la VM, y se dice el motivo claro.
+# Mientras se instala el sistema no vigila: ahí es normal que no conteste durante muchos minutos.
+$script:guardia = [hashtable]::Synchronized(@{ Conectado = $false; Ip = ''; Puerto = 0; Fin = $false; Limite = 300; Motivo = '' })
+$script:guardian = $null
+function Vigilar-Linea([string]$linea) {
+    $g = $script:guardia
+    if ($linea -match 'Using (SSH|WinRM) communicator to connect: ([0-9]{1,3}(\.[0-9]{1,3}){3})') {
+        $g.Ip = $Matches[2]; $g.Puerto = $(if ($Matches[1] -eq 'SSH') { 22 } else { 5985 })
+    }
+    if ($linea -match 'Connected to (SSH|WinRM)') { $g.Conectado = $true }
+    if ($linea -match 'Restarting Machine|Waiting for machine to restart') { $g.Limite = 900 }
+    if ($linea -match 'successfully restarted') { $g.Limite = 300 }
+    if ($linea -match 'Gracefully halting|Executing shutdown command') { $g.Fin = $true }
+}
+function Parar-Guardian {
+    if ($script:guardian) { try { $script:guardian.Stop(); $script:guardian.Dispose() } catch {} }
+    $script:guardian = $null
+}
+function Arrancar-Guardian {
+    $script:guardian = [powershell]::Create()
+    [void]$script:guardian.AddScript({
+        param($g, $padre, $vmrun, $carpeta)
+        function Contesta([string]$ip, [int]$puerto) {
+            $c = New-Object Net.Sockets.TcpClient
+            try {
+                $intento = $c.BeginConnect($ip, $puerto, $null, $null)
+                if ($intento.AsyncWaitHandle.WaitOne(3000) -and $c.Connected) { $c.EndConnect($intento); return $true }
+                return $false
+            } catch { return $false } finally { $c.Close() }
+        }
+        $ultimoBien = [DateTime]::Now
+        while (-not $g.Fin) {
+            Start-Sleep -Seconds 20
+            if ($g.Fin) { break }
+            if (-not $g.Conectado -or -not $g.Ip) { $ultimoBien = [DateTime]::Now; continue }
+            if (Contesta $g.Ip $g.Puerto) { $ultimoBien = [DateTime]::Now; continue }
+            if (([DateTime]::Now - $ultimoBien).TotalSeconds -lt $g.Limite) { continue }
+            # Lleva el límite sin contestar: ¿qué ha pasado?
+            $vmx = Get-ChildItem $carpeta -Filter *.vmx -ErrorAction SilentlyContinue | Select-Object -First 1
+            $min = [int]([Math]::Round(([DateTime]::Now - $ultimoBien).TotalMinutes))
+            $encendida = $true
+            if ($vmx) {
+                $lista = @(& $vmrun -T ws list 2>$null | ForEach-Object { ($_.Trim() -replace '/', '\').ToLower() })
+                $encendida = $lista -contains ($vmx.FullName -replace '/', '\').ToLower()
+            }
+            if (-not $encendida) {
+                $g.Motivo = "La máquina se ha apagado sola durante la preparación (la última respuesta fue hace $min min)."
+            } else {
+                $ipAhora = ''
+                if ($vmx) { $ipAhora = [string](& $vmrun -T ws getGuestIPAddress $vmx.FullName 2>$null | Select-Object -First 1) }
+                $ipAhora = $ipAhora.Trim()
+                if ($ipAhora -match '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' -and $ipAhora -ne $g.Ip) {
+                    $g.Motivo = "La máquina ha cambiado de dirección IP (antes $($g.Ip), ahora $ipAhora) y Packer no puede seguir hablando con ella."
+                } else {
+                    $g.Motivo = "La máquina lleva $min minutos sin contestar en la red (dirección $($g.Ip)), aunque sigue encendida."
+                }
+            }
+            # Parar Packer (como al cancelar) y apagar la VM a medio hacer
+            Get-CimInstance Win32_Process -Filter "ParentProcessId=$padre" -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -ne 'conhost.exe' } |
+                ForEach-Object { & taskkill.exe /PID $_.ProcessId /T /F 2>$null | Out-Null }
+            Start-Sleep 2
+            if ($vmx) { & $vmrun -T ws stop $vmx.FullName hard 2>$null | Out-Null }
+            break
+        }
+    }).AddArgument($script:guardia).AddArgument($PID).AddArgument($vmrun).AddArgument($salida)
+    [void]$script:guardian.BeginInvoke()
 }
 
 function Detectar-Paso($linea) {
@@ -420,19 +493,34 @@ if ($s.Tipo -eq 'windows') {
         # Se instala después, ya con el sistema arrancado (packer\ubuntu\provision.sh).
         $escritorio = "    - open-vm-tools-desktop`n    - language-pack-gnome-$($idiSel.Language)"
         $fuente = "  source:`n    id: ubuntu-desktop-minimal"
+        $tarde = ''; $red = ''
     } elseif ($s.Desktop) {
         $paqEscritorio = if ($s.Escritorio) { $s.Escritorio } else { 'ubuntu-desktop-minimal' }
         # language-pack-gnome-<idioma>: el escritorio en ese idioma (sin él sale en inglés aunque el sistema esté en español)
-        # ubuntu-desktop-minimal NO va aqui: trae firefox como recomendado (envoltorio del snap) y dentro del instalador
-        # falla (dpkg, codigo 100). Se instala despues, con el sistema arrancado (packer\ubuntu\provision.sh).
+        # ubuntu-desktop-minimal NO va en «packages»: trae firefox como recomendado (envoltorio del snap) y dentro del
+        # instalador falla (dpkg, codigo 100). Va en late-commands, sobre el disco nuevo (curtin in-target) y con
+        # «firefox-» (sin firefox; se pone despues, en provision.sh). Antes se instalaba con el sistema ya arrancado, pero
+        # al actualizar systemd en caliente la VM se quedaba sin red y la base fallaba (01-02/12/2026); en el disco
+        # nuevo no hay servicios en marcha que reiniciar. packer\ubuntu\escritorio.sh queda solo de red de seguridad.
         $escritorio = "    - open-vm-tools-desktop`n    - language-pack-gnome-$($idiSel.Language)"
-        if ($s.Escritorio) { $escritorio = "    - open-vm-tools-desktop`n    - $paqEscritorio`n    - language-pack-gnome-$($idiSel.Language)" }
+        # Red fija durante la creación: con el escritorio entra NetworkManager, que pide la IP con otro identificador y
+        # el DHCP de VMware le daba OTRA dirección; Packer se quedaba llamando a la antigua (02/12/2026). Así la lleva
+        # systemd-networkd identificándose por la MAC, en el instalador y en el sistema instalado (netplan deja esa
+        # tarjeta fuera de NetworkManager). Los clones usan NetworkManager: lo pone provision.sh para el arranque siguiente.
+        $red = "  network:`n    version: 2`n    ethernets:`n      cableada:`n        match:`n          name: ""en*""`n        dhcp4: true`n        dhcp-identifier: mac"
+        $tarde = "    - 'curtin in-target -- sh -c ""export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y ubuntu-desktop-minimal firefox-""'`n" +
+                 "    - curtin in-target -- systemctl set-default graphical.target"
+        if ($s.Escritorio) {
+            $escritorio = "    - open-vm-tools-desktop`n    - $paqEscritorio`n    - language-pack-gnome-$($idiSel.Language)"
+            $tarde = ''; $red = ''
+        }
         $fuente = ''
-    } else { $escritorio = ''; $fuente = '' }
+    } else { $escritorio = ''; $fuente = ''; $tarde = ''; $red = '' }
     # 'codecs' no existe en el instalador de Ubuntu 22.04
     $codecs = if ($s.Antiguo) { '' } else { "  codecs:`n    install: false" }
     $texto = [IO.File]::ReadAllText((Join-Path $packerDir 'ubuntu\user-data.plantilla'))
     $texto = $texto.Replace('{{PAQUETES_ESCRITORIO}}', $escritorio).Replace('{{FUENTE}}', $fuente).Replace('{{CODECS}}', $codecs).
+                    Replace('{{TARDE_ESCRITORIO}}', $tarde).Replace('{{RED}}', $red).
                     Replace('{{HOSTNAME}}', ('base-' + $s.Clave.ToLower())).
                     Replace('{{USER}}', $Config.Usuario).
                     Replace('{{PASS_JSON}}', (ConvertTo-Json $Password -Compress)).
@@ -704,11 +792,15 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "packer init falló" }
     Estado 'Arrancando Packer' 5
     # La salida de Packer se muestra igual que antes y además mueve la barra de progreso
+    Arrancar-Guardian
     & $packerExe build -force @vars $plantilla 2>&1 | ForEach-Object {
         $linea = "$_"
         Write-Host $linea
         Detectar-Paso $linea
+        Vigilar-Linea $linea
     }
+    $script:guardia.Fin = $true
+    if ($script:guardia.Motivo) { throw 'guardian' }
     if (Test-Path $script:archivoAbortar) { throw 'cancelada' }
     if ($LASTEXITCODE -ne 0) { throw "packer build falló (código $LASTEXITCODE)" }
 } catch {
@@ -725,10 +817,17 @@ try {
     } catch {}
     Remove-Item $build -Recurse -Force -ErrorAction SilentlyContinue
     $env:PKR_VAR_password = $null; $env:PACKER_LOG = $null; $env:PACKER_LOG_PATH = $null
+    $script:guardia.Fin = $true
+    Parar-Guardian
+    if ($script:guardia.Motivo) {
+        Salir-ConError "$($script:guardia.Motivo)`nSe ha parado la creación para no esperar en vano. Vuelve a intentarlo; si se repite, avisa con este registro:`n  $logError"
+    }
     Salir-ConError "$_`nRegistro detallado guardado en:`n  $logError"
 }
 Pop-Location
 }
+$script:guardia.Fin = $true
+Parar-Guardian
 try { $script:vigia.Stop(); $script:vigia.Dispose() } catch {}
 $script:vigia = $null
 Remove-Item $script:archivoListo -Force -ErrorAction SilentlyContinue

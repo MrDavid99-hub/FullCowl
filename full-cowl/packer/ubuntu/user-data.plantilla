@@ -17,6 +17,7 @@ autoinstall:
   drivers:
     install: false
 {{CODECS}}
+{{RED}}
   storage:
     layout:
       name: direct
@@ -40,3 +41,4 @@ autoinstall:
     ssh_pwauth: true
   late-commands:
     - curtin in-target -- systemctl enable ssh
+{{TARDE_ESCRITORIO}}

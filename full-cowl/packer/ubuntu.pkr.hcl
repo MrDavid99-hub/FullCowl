@@ -106,6 +106,18 @@ source "vmware-iso" "ubuntu" {
 build {
   sources = ["source.vmware-iso.ubuntu"]
 
+  # Escritorio de Ubuntu aparte y a prueba de cortes: al actualizar systemd en mitad de apt se cortaba la sesion SSH y la
+  # base fallaba (01/12/2026); despues se vio que la maquina se queda sin red (02/12/2026). apt va en una unidad de
+  # systemd que, al acabar, recupera la red o reinicia; si se corta, Packer reconecta (max_retries) y el script solo
+  # espera a que termine. Sin DESKTOP=true, o en Lubuntu / ISO Desktop, no hace nada.
+  provisioner "shell" {
+    execute_command  = "echo '${var.password}' | {{ .Vars }} sudo -S -E bash '{{ .Path }}'"
+    environment_vars = ["DESKTOP=${var.desktop}"]
+    script           = "${path.root}/ubuntu/escritorio.sh"
+    # 6 reintentos (~5 min cada uno): cubren la instalacion entera aunque la maquina se quede sin red o se reinicie
+    max_retries      = 6
+  }
+
   provisioner "shell" {
     # {{ .Vars }}: sin el, Packer NO pasa environment_vars al script (DESKTOP llegaba vacio)
     execute_command  = "echo '${var.password}' | {{ .Vars }} sudo -S -E bash '{{ .Path }}'"

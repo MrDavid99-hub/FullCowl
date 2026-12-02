@@ -1,7 +1,7 @@
 # Manual técnico y de usuario
 
 
-> Versión del manual: **2.0.4** · Corresponde a la versión del programa que indica el archivo `VERSION`.
+> Versión del manual: **2.0.5** · Corresponde a la versión del programa que indica el archivo `VERSION`.
 > Los cambios de cada versión están en [`CHANGELOG.md`](../CHANGELOG.md).
 
 ## Índice
@@ -1011,6 +1011,9 @@ Revisión completa del código el 29/10/2026 (versión 1.3.1). Resumen de cómo 
 | No encuentra ninguna ISO aunque estén en la carpeta | Hasta el 24/11/2026 solo se miraba la carpeta elegida, no sus subcarpetas: actualizar. Ahora se buscan hasta 3 niveles por debajo (no más: si están más hondas, elige una carpeta más cercana). Tienen que terminar en `.iso`. |
 | *Espacio y limpieza* se queda en «Borrando… 2 de 6» mucho rato | VMware tardaba en contestar al quitar cada máquina y se esperaban hasta 5 minutos por máquina. Desde el 29/11/2026 sigue en cuanto la máquina ya no está, y la barra dice «esperando a VMware, N s». Si sigue mucho rato, cierra VMware Workstation y repite. |
 | Crear una base de Windows se queda en «Waiting for WinRM» con Windows ya en el escritorio | Arreglado el 30/11/2026. Si te pasa con una versión anterior, sin cancelar: abre la máquina en VMware, PowerShell de administrador dentro de ella, `winrm set winrm/config/service '@{AllowUnencrypted="true"}'` y `Restart-Service winrm`; la base sigue sola. |
+| La consola azul no avanza y su título pone «Seleccionar Full Cowl»; el progreso no se mueve | Se hizo clic dentro y Windows la paró para seleccionar texto. Pulsa **Esc**. Desde el 01/12/2026 Full Cowl desactiva ese modo y ya no pasa. |
+| La base de Ubuntu con escritorio falla tras unos 11 minutos con «Script disconnected unexpectedly» | Al instalar el escritorio se actualizaba `systemd` y se cortaba la conexión. Arreglado el 01/12/2026: actualiza y vuelve a crear la base. |
+| Crear base termina con «La máquina ha cambiado de dirección IP…», «…se ha apagado sola…» o «…lleva N minutos sin contestar» | Full Cowl vigila la conexión durante la preparación y, si la máquina deja de contestar 5 minutos, para en vez de esperar media hora. Vuelve a intentarlo; si se repite, pasa `full-cowl\ultimo-error-packer.log`. |
 | La ventana no se abre | Mirar `full-cowl/estado/interfaz.log`; el aviso indica el archivo y la línea. Si dice que hay errores en los archivos, `Actualizar.bat` los vuelve a traer. |
 | Windows sale en español aunque pedí inglés | La ISO solo trae español (el idioma de los menús viene de la ISO). El teclado, los formatos y la hora sí son los pedidos. Para Windows en inglés, usa una ISO en inglés y rehaz la base. |
 | *Conectar* dice «SSH no responde» en Kali | El servidor SSH estaba desactivado (Kali lo trae así y alguna actualización lo vuelve a apagar). Dentro de la máquina: `sudo systemctl enable --now ssh`. Las copias nuevas lo activan solas. |

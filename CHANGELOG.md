@@ -2,6 +2,12 @@
 
 Versiones publicadas de Full Cowl. Cada una se puede descargar en la página de *Releases*.
 
+## 2.0.5 · 02/12/2026
+
+- **Arreglo:** la base «Ubuntu con escritorio» podía fallar o quedarse esperando sin fin: al instalar el escritorio, la máquina cambiaba de dirección IP. Ahora el escritorio se instala durante la instalación de Ubuntu y la red se mantiene fija mientras se crea la base (unos 20 minutos, sin tocar nada).
+- **Crear base ya no espera media hora en vano:** si la máquina deja de contestar durante la preparación, Full Cowl para a los 5 minutos y dice qué ha pasado (se ha apagado, ha cambiado de IP o no contesta).
+- **Arreglo:** un clic dentro de la consola azul podía congelar la creación de una base (modo «Seleccionar» de Windows). Ya no pasa.
+
 ## 2.0.4 · 30/11/2026
 
 - **Arreglo:** crear una base de Windows podía quedarse para siempre en «Waiting for WinRM» aunque Windows ya estuviera instalado. Un ajuste de WinRM a veces no se aplicaba en la primera sesión; ahora se repite al final.

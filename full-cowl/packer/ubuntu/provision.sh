@@ -66,18 +66,8 @@ update-locale LANG="$LOC" LANGUAGE="$LANGUAGE_V" >/dev/null 2>&1 || true
 # (Sin apt update/upgrade: el instalador ya aplica los parches de seguridad y
 #  cada clon puede actualizarse con la opción "Actualizar el sistema".)
 
-# Escritorio de Ubuntu (variante minima). No se instala desde el instalador porque trae 'firefox' como recomendado
-# (envoltorio del snap) y alli falla. Aqui el sistema ya esta arrancado y snapd funciona. Lubuntu y la ISO Desktop
-# ya vienen con su escritorio y se saltan este paso.
-# Solo en Ubuntu: Debian con escritorio tambien pasa por aqui con DESKTOP=true (su Xfce lo pone debian/escritorio.sh)
-if [ "$DESKTOP" = "true" ] && grep -q '^ID=ubuntu' /etc/os-release && ! dpkg -s ubuntu-desktop-minimal >/dev/null 2>&1 && ! dpkg -s lubuntu-desktop >/dev/null 2>&1; then
-  echo "== Escritorio: instalando ubuntu-desktop-minimal (tarda unos minutos) =="
-  # 'firefox-' = no instalar firefox en este paso (se instala aparte, mas abajo, para que un fallo no rompa el escritorio)
-  apt-get update -y
-  apt-get install -y ubuntu-desktop-minimal firefox-
-  systemctl set-default graphical.target
-  systemctl enable NetworkManager >/dev/null 2>&1 || true
-fi
+# El escritorio de Ubuntu (ubuntu-desktop-minimal) ya lo ha puesto ubuntu/escritorio.sh, un paso antes de este y a
+# prueba de cortes de SSH (al actualizar systemd se cortaba la sesion, 01/12/2026).
 
 echo "== Red: DHCP en cualquier interfaz cableada, identificada por MAC =="
 if command -v netplan >/dev/null 2>&1; then
